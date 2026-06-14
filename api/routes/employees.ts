@@ -18,7 +18,10 @@ import {
   validatePhone,
   validateDate,
   getBirthdayReminders,
+  getDaysUntilBirthday,
+  getAge,
 } from '../utils/helpers.js'
+import { orders } from '../data/mockData.js'
 
 const router = Router()
 
@@ -154,6 +157,62 @@ router.get(
       res.json(successResponse(departments, '获取部门列表成功'))
     } catch (error) {
       res.status(500).json(errorResponse('获取部门列表失败', 500))
+    }
+  },
+)
+
+router.get(
+  '/birthdays/month',
+  authMiddleware,
+  async (req: AuthRequest, res: Response<ApiResponse>): Promise<void> => {
+    try {
+      const month = parseInt(req.query.month as string) || (new Date().getMonth() + 1)
+
+      if (month < 1 || month > 12) {
+        res.status(400).json(errorResponse('月份参数无效', 400))
+        return
+      }
+
+      const currentYear = new Date().getFullYear()
+      const birthdayRecords = employees
+        .filter((e) => {
+          if (!e.isActive) return false
+          const birthMonth = new Date(e.birthday).getMonth() + 1
+          return birthMonth === month
+        })
+        .map((e) => {
+          const daysUntilBirthday = getDaysUntilBirthday(e.birthday)
+          const birthDate = new Date(e.birthday)
+          const birthDateThisYear = new Date(currentYear, birthDate.getMonth(), birthDate.getDate())
+            .toISOString()
+            .split('T')[0]
+
+          const existingOrder = orders.find(
+            (o) =>
+              o.employeeId === e.id &&
+              o.birthdayYear === currentYear &&
+              o.status !== 'rejected' &&
+              o.status !== 'cancelled',
+          )
+
+          return {
+            id: `bd_${e.id}`,
+            employeeId: e.id,
+            employeeName: e.name,
+            department: e.departmentName,
+            birthday: e.birthday,
+            age: getAge(e.birthday) + (daysUntilBirthday === 0 ? 1 : 0),
+            birthDateThisYear,
+            daysUntilBirthday,
+            hasOrderedGift: !!existingOrder,
+            orderId: existingOrder?.id,
+          }
+        })
+        .sort((a, b) => a.daysUntilBirthday - b.daysUntilBirthday)
+
+      res.json(successResponse(birthdayRecords, `获取${month}月生日记录成功`))
+    } catch (error) {
+      res.status(500).json(errorResponse('获取生日记录失败', 500))
     }
   },
 )

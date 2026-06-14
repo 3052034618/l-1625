@@ -1,71 +1,182 @@
-import React from 'react';
-import { Card, Table, Button, Space, Input, Select, Image } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Card,
+  Table,
+  Button,
+  Space,
+  Input,
+  Select,
+  Image,
+  Modal,
+  Form,
+  message,
+  DatePicker,
+} from 'antd';
+import { SearchOutlined, ExportOutlined } from '@ant-design/icons';
 import PageHeader from '@/components/Layout/PageHeader';
 import StatusBadge from '@/components/Common/StatusBadge';
 import { formatMoney, formatDateTime } from '@/utils/format';
-import type { Order } from '@/types';
+import { orderApi } from '@/services/orderApi';
+import { reportApi } from '@/services/reportApi';
+import type { Order, PageParams } from '@/types';
+import dayjs, { Dayjs } from 'dayjs';
 
-const { Search } = Input;
+const { RangePicker } = DatePicker;
 const { Option } = Select;
+const { TextArea } = Input;
 
-const mockData: Order[] = [
-  {
-    id: 'ORD001',
-    employeeId: '1',
-    employeeName: '张三',
-    giftId: '1',
-    giftName: '高端保温杯套装',
-    giftImageUrl: 'https://picsum.photos/200/200?random=1',
-    giftPrice: 299,
-    quantity: 1,
-    totalAmount: 299,
-    status: 'pending',
-    createdAt: '2024-01-01 10:00:00',
-    updatedAt: '2024-01-01 10:00:00',
-  },
-  {
-    id: 'ORD002',
-    employeeId: '2',
-    employeeName: '李四',
-    giftId: '2',
-    giftName: '品牌蓝牙耳机',
-    giftImageUrl: 'https://picsum.photos/200/200?random=2',
-    giftPrice: 599,
-    quantity: 1,
-    totalAmount: 599,
-    status: 'approved',
-    approvedBy: '管理员',
-    approvedAt: '2024-01-02 14:30:00',
-    createdAt: '2024-01-02 09:00:00',
-    updatedAt: '2024-01-02 14:30:00',
-  },
-  {
-    id: 'ORD003',
-    employeeId: '3',
-    employeeName: '王五',
-    giftId: '3',
-    giftName: '精品茶具套装',
-    giftImageUrl: 'https://picsum.photos/200/200?random=3',
-    giftPrice: 888,
-    quantity: 1,
-    totalAmount: 888,
-    status: 'delivered',
-    approvedBy: '管理员',
-    approvedAt: '2024-01-03 10:00:00',
-    deliveredAt: '2024-01-05 15:00:00',
-    createdAt: '2024-01-03 08:00:00',
-    updatedAt: '2024-01-05 15:00:00',
-  },
-];
+interface OrderListSearchParams {
+  keyword?: string;
+  status?: string;
+  startDate?: string;
+  endDate?: string;
+}
 
 const OrderList: React.FC = () => {
+  const [loading, setLoading] = useState(false);
+  const [orderList, setOrderList] = useState<Order[]>([]);
+  const [pagination, setPagination] = useState<PageParams & { total: number }>({
+    page: 1,
+    pageSize: 10,
+    total: 0,
+  });
+  const [searchParams, setSearchParams] = useState<OrderListSearchParams>({});
+  const [keyword, setKeyword] = useState('');
+  const [status, setStatus] = useState<string | undefined>();
+  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
+
+  const [rejectModalVisible, setRejectModalVisible] = useState(false);
+  const [rejectingOrderId, setRejectingOrderId] = useState<string | null>(null);
+  const [rejectForm] = Form.useForm();
+  const [rejectLoading, setRejectLoading] = useState(false);
+
+  const fetchOrderList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params: any = {
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+      };
+      if (searchParams.keyword) {
+        params.keyword = searchParams.keyword;
+      }
+      if (searchParams.status) {
+        params.status = searchParams.status;
+      }
+      if (searchParams.startDate) {
+        params.startDate = searchParams.startDate;
+      }
+      if (searchParams.endDate) {
+        params.endDate = searchParams.endDate;
+      }
+
+      const response = await orderApi.getList(params);
+      const adaptedList: Order[] = response.list.map((item: any) => ({
+        ...item,
+        giftImageUrl: item.giftImage || item.giftImageUrl,
+        id: item.orderNo || item.id,
+      }));
+      setOrderList(adaptedList);
+      setPagination((prev) => ({
+        ...prev,
+        total: response.total,
+      }));
+    } catch (error) {
+      console.error('获取订单列表失败:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [pagination.page, pagination.pageSize, searchParams]);
+
+  useEffect(() => {
+    fetchOrderList();
+  }, [fetchOrderList]);
+
+  const handleSearch = () => {
+    setSearchParams({
+      keyword: keyword || undefined,
+      status: status,
+      startDate: dateRange?.[0] ? dateRange[0].format('YYYY-MM-DD') : undefined,
+      endDate: dateRange?.[1] ? dateRange[1].format('YYYY-MM-DD') : undefined,
+    });
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  };
+
+  const handleReset = () => {
+    setKeyword('');
+    setStatus(undefined);
+    setDateRange(null);
+    setSearchParams({});
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  };
+
+  const handleApprove = async (record: Order) => {
+    try {
+      await orderApi.approve(record.id);
+      message.success('订单批准成功');
+      fetchOrderList();
+    } catch (error) {
+      console.error('批准订单失败:', error);
+    }
+  };
+
+  const handleRejectClick = (record: Order) => {
+    setRejectingOrderId(record.id);
+    setRejectModalVisible(true);
+    rejectForm.resetFields();
+  };
+
+  const handleRejectSubmit = async () => {
+    try {
+      const values = await rejectForm.validateFields();
+      if (!rejectingOrderId) return;
+      setRejectLoading(true);
+      await orderApi.reject(rejectingOrderId, values.reason);
+      message.success('订单已拒绝');
+      setRejectModalVisible(false);
+      setRejectingOrderId(null);
+      fetchOrderList();
+    } catch (error) {
+      console.error('拒绝订单失败:', error);
+    } finally {
+      setRejectLoading(false);
+    }
+  };
+
+  const handleMarkDelivered = async (record: Order) => {
+    try {
+      await orderApi.markDelivered(record.id);
+      message.success('订单已标记为送达');
+      fetchOrderList();
+    } catch (error) {
+      console.error('标记送达失败:', error);
+    }
+  };
+
+  const handleExport = async () => {
+    try {
+      message.loading({ content: '正在导出...', key: 'export' });
+      const result = await reportApi.exportOrders({
+        format: 'excel',
+        startDate: searchParams.startDate,
+        endDate: searchParams.endDate,
+      });
+      message.success({ content: '导出成功', key: 'export' });
+      if (result && result.data) {
+        console.log('导出数据:', result.data);
+      }
+    } catch (error) {
+      message.error({ content: '导出失败', key: 'export' });
+      console.error('导出失败:', error);
+    }
+  };
+
   const columns = [
     {
       title: '订单号',
       dataIndex: 'id',
       key: 'id',
-      width: 120,
+      width: 140,
       render: (text: string) => <span className="font-mono text-gray-800">{text}</span>,
     },
     {
@@ -77,7 +188,7 @@ const OrderList: React.FC = () => {
     {
       title: '礼品',
       key: 'gift',
-      width: 200,
+      width: 220,
       render: (_: any, record: Order) => (
         <div className="flex items-center gap-3">
           <Image
@@ -105,7 +216,7 @@ const OrderList: React.FC = () => {
       dataIndex: 'status',
       key: 'status',
       width: 100,
-      render: (status: string) => <StatusBadge type="order" status={status} />,
+      render: (statusValue: string) => <StatusBadge type="order" status={statusValue} />,
     },
     {
       title: '申请时间',
@@ -117,15 +228,20 @@ const OrderList: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 200,
+      width: 240,
       render: (_: any, record: Order) => (
         <Space>
           {record.status === 'pending' && (
             <>
-              <Button type="primary" size="small" className="bg-green-500 border-0">
+              <Button
+                type="primary"
+                size="small"
+                className="bg-green-500 border-0"
+                onClick={() => handleApprove(record)}
+              >
                 批准
               </Button>
-              <Button size="small" danger>
+              <Button size="small" danger onClick={() => handleRejectClick(record)}>
                 拒绝
               </Button>
             </>
@@ -135,6 +251,7 @@ const OrderList: React.FC = () => {
               type="primary"
               size="small"
               className="bg-[#4ECDC4] border-0"
+              onClick={() => handleMarkDelivered(record)}
             >
               标记送达
             </Button>
@@ -153,42 +270,85 @@ const OrderList: React.FC = () => {
 
       <Card className="shadow-soft border-0 rounded-xl mb-6">
         <div className="flex flex-wrap gap-4 items-center">
-          <Search
+          <Input
             placeholder="搜索订单号、员工姓名"
             prefix={<SearchOutlined className="text-gray-400" />}
             style={{ width: 240 }}
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
             allowClear
           />
-          <Select placeholder="订单状态" style={{ width: 140 }} allowClear>
+          <Select
+            placeholder="订单状态"
+            style={{ width: 140 }}
+            value={status}
+            onChange={(value) => setStatus(value)}
+            allowClear
+          >
             <Option value="pending">待审批</Option>
             <Option value="approved">已批准</Option>
             <Option value="rejected">已拒绝</Option>
             <Option value="delivered">已送达</Option>
             <Option value="cancelled">已取消</Option>
           </Select>
-          <Input type="date" style={{ width: 160 }} placeholder="开始日期" />
-          <Input type="date" style={{ width: 160 }} placeholder="结束日期" />
-          <Button type="primary" className="bg-[#FF6B35] border-0">
+          <RangePicker
+            style={{ width: 280 }}
+            value={dateRange}
+            onChange={(dates) => setDateRange(dates)}
+            placeholder={['开始日期', '结束日期']}
+          />
+          <Button type="primary" className="bg-[#FF6B35] border-0" onClick={handleSearch}>
             查询
           </Button>
-          <Button>重置</Button>
+          <Button onClick={handleReset}>重置</Button>
+          <Button icon={<ExportOutlined />} onClick={handleExport}>
+            批量导出
+          </Button>
         </div>
       </Card>
 
       <Card className="shadow-soft border-0 rounded-xl">
         <Table
           columns={columns}
-          dataSource={mockData}
+          dataSource={orderList}
           rowKey="id"
+          loading={loading}
           pagination={{
-            total: mockData.length,
-            pageSize: 10,
+            current: pagination.page,
+            pageSize: pagination.pageSize,
+            total: pagination.total,
             showSizeChanger: true,
             showQuickJumper: true,
             showTotal: (total) => `共 ${total} 条记录`,
+            onChange: (page, pageSize) => {
+              setPagination((prev) => ({ ...prev, page, pageSize }));
+            },
           }}
         />
       </Card>
+
+      <Modal
+        title="拒绝订单"
+        open={rejectModalVisible}
+        onOk={handleRejectSubmit}
+        onCancel={() => {
+          setRejectModalVisible(false);
+          setRejectingOrderId(null);
+        }}
+        confirmLoading={rejectLoading}
+        okText="确认拒绝"
+        cancelText="取消"
+      >
+        <Form form={rejectForm} layout="vertical">
+          <Form.Item
+            name="reason"
+            label="拒绝原因"
+            rules={[{ required: true, message: '请输入拒绝原因' }]}
+          >
+            <TextArea rows={4} placeholder="请输入拒绝原因" />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };

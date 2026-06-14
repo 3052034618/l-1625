@@ -8,32 +8,36 @@ import type {
 } from '@/types';
 
 export const giftApi = {
-  getGiftList: (params?: PageParams & { keyword?: string; category?: string; status?: string }): Promise<PageResponse<Gift>> => {
+  getList: (params?: PageParams & { keyword?: string; category?: string; status?: string }): Promise<PageResponse<Gift>> => {
     return http.get<PageResponse<Gift>>('/gifts', { params });
   },
 
-  getGiftById: (id: string): Promise<Gift> => {
+  getDetail: (id: string): Promise<Gift> => {
     return http.get<Gift>(`/gifts/${id}`);
   },
 
-  createGift: (data: GiftCreateRequest): Promise<Gift> => {
+  getAlternatives: (id: string, priceRange?: number): Promise<Gift[]> => {
+    return http.get<Gift[]>(`/gifts/${id}/alternatives`, { params: { priceRange } });
+  },
+
+  create: (data: GiftCreateRequest): Promise<Gift> => {
     return http.post<Gift>('/gifts', data);
   },
 
-  updateGift: (id: string, data: GiftUpdateRequest): Promise<Gift> => {
+  update: (id: string, data: GiftUpdateRequest): Promise<Gift> => {
     return http.put<Gift>(`/gifts/${id}`, data);
   },
 
-  deleteGift: (id: string): Promise<void> => {
+  delete: (id: string): Promise<void> => {
     return http.delete<void>(`/gifts/${id}`);
   },
 
-  getGiftCategories: (): Promise<string[]> => {
+  getCategories: (): Promise<string[]> => {
     return http.get<string[]>('/gifts/categories');
   },
 
   getAvailableGifts: (): Promise<Gift[]> => {
-    return http.get<Gift[]>('/gifts/available');
+    return http.get<Gift[]>('/gifts/available/list');
   },
 
   updateStock: (id: string, stock: number): Promise<Gift> => {

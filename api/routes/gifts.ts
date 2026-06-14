@@ -15,6 +15,7 @@ import {
   successResponse,
   errorResponse,
   getCategoryName,
+  findAlternativeGifts,
 } from '../utils/helpers.js'
 
 const router = Router()
@@ -78,6 +79,19 @@ router.get(
 )
 
 router.get(
+  '/available',
+  authMiddleware,
+  async (req: AuthRequest, res: Response<ApiResponse<Gift[]>>): Promise<void> => {
+    try {
+      const availableGifts = gifts.filter((g) => g.isActive && g.stock > 0)
+      res.json(successResponse(availableGifts, '获取可用礼品列表成功'))
+    } catch (error) {
+      res.status(500).json(errorResponse('获取可用礼品列表失败', 500))
+    }
+  },
+)
+
+router.get(
   '/:id',
   authMiddleware,
   async (req: AuthRequest, res: Response<ApiResponse<Gift | null>>): Promise<void> => {
@@ -93,6 +107,29 @@ router.get(
       res.json(successResponse(gift, '获取礼品信息成功'))
     } catch (error) {
       res.status(500).json(errorResponse('获取礼品信息失败', 500))
+    }
+  },
+)
+
+router.get(
+  '/:id/alternatives',
+  authMiddleware,
+  async (req: AuthRequest, res: Response<ApiResponse<Gift[]>>): Promise<void> => {
+    try {
+      const { id } = req.params
+      const priceRange = parseInt(req.query.priceRange as string) || 50
+      const gift = gifts.find((g) => g.id === id)
+
+      if (!gift) {
+        res.status(404).json(errorResponse('礼品不存在', 404))
+        return
+      }
+
+      const alternatives = findAlternativeGifts(gifts, gift.id, gift.category, gift.price, priceRange)
+
+      res.json(successResponse(alternatives, '获取替代礼品成功'))
+    } catch (error) {
+      res.status(500).json(errorResponse('获取替代礼品失败', 500))
     }
   },
 )
@@ -191,6 +228,36 @@ router.put(
       res.json(successResponse(gifts[index], '更新礼品信息成功'))
     } catch (error) {
       res.status(500).json(errorResponse('更新礼品信息失败', 500))
+    }
+  },
+)
+
+router.patch(
+  '/:id/stock',
+  authMiddleware,
+  requireRole('admin', 'manager'),
+  async (req: AuthRequest, res: Response<ApiResponse<Gift | null>>): Promise<void> => {
+    try {
+      const { id } = req.params
+      const { stock } = req.body
+
+      const index = gifts.findIndex((g) => g.id === id)
+      if (index === -1) {
+        res.status(404).json(errorResponse('礼品不存在', 404))
+        return
+      }
+
+      if (stock === undefined || stock < 0) {
+        res.status(400).json(errorResponse('库存数量无效', 400))
+        return
+      }
+
+      gifts[index].stock = stock
+      gifts[index].updatedAt = new Date().toISOString()
+
+      res.json(successResponse(gifts[index], '更新库存成功'))
+    } catch (error) {
+      res.status(500).json(errorResponse('更新库存失败', 500))
     }
   },
 )

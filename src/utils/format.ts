@@ -52,6 +52,7 @@ export const getBirthdayThisYear = (birthday: string): string => {
 export const getOrderStatusText = (status: OrderStatus): string => {
   const statusMap: Record<OrderStatus, string> = {
     pending: '待审批',
+    pending_approval: '待主管审批',
     approved: '已批准',
     rejected: '已拒绝',
     delivered: '已送达',
@@ -63,12 +64,23 @@ export const getOrderStatusText = (status: OrderStatus): string => {
 export const getOrderStatusColor = (status: OrderStatus): string => {
   const colorMap: Record<OrderStatus, string> = {
     pending: 'warning',
+    pending_approval: 'orange',
     approved: 'processing',
     rejected: 'error',
     delivered: 'success',
     cancelled: 'default',
   };
   return colorMap[status] || 'default';
+};
+
+export const getGiftCategoryName = (category: string): string => {
+  const categoryMap: Record<string, string> = {
+    digital: '数码电子',
+    home: '生活家居',
+    food: '食品礼盒',
+    experience: '体验服务',
+  };
+  return categoryMap[category] || category;
 };
 
 export const getEmployeeStatusText = (status: 'active' | 'inactive'): string => {

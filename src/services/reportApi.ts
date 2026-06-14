@@ -1,64 +1,115 @@
 import http from '@/utils/request';
-import type { ReportData } from '@/types';
+
+export interface DashboardStats {
+  activeEmployees: number;
+  totalDepartments: number;
+  totalGifts: number;
+  totalOrders: number;
+  pendingOrders: number;
+  totalOrderAmount: number;
+  totalBudget: number;
+  totalUsed: number;
+  budgetUsageRate: string;
+}
+
+export interface DashboardData {
+  stats: DashboardStats;
+  upcomingBirthdays: any[];
+  thisMonthBirthdays: any[];
+  recentOrders: any[];
+}
+
+export interface OrderSummaryData {
+  year: number;
+  totalOrders: number;
+  totalAmount: number;
+  pendingCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  deliveredCount: number;
+  monthlyStats: Record<string, { count: number; amount: number }>;
+}
+
+export interface DepartmentOrderData {
+  departmentId: string;
+  departmentName: string;
+  totalCount: number;
+  usedBudget: number;
+  remainingBudget: number;
+  orderCount: number;
+}
+
+export interface BudgetOverviewData {
+  year: number;
+  totalBudget: number;
+  totalUsed: number;
+  totalRemaining: number;
+  usageRate: string;
+  departmentBudgets: {
+    departmentId: string;
+    departmentName: string;
+    totalAmount: number;
+    usedAmount: number;
+    remainingAmount: number;
+    usageRate: string;
+    perPersonAmount: number;
+  }[];
+  warnings: any[];
+}
+
+export interface GiftUsageData {
+  giftId: string;
+  giftName: string;
+  category: string;
+  totalOrders: number;
+  totalQuantity: number;
+  totalAmount: number;
+}
 
 export const reportApi = {
-  getDashboardData: (): Promise<ReportData> => {
-    return http.get<ReportData>('/reports/dashboard');
+  getDashboard: (): Promise<DashboardData> => {
+    return http.get<DashboardData>('/reports/dashboard');
   },
 
-  getOrderReport: (params?: {
+  getOrderSummary: (params?: { year?: number; departmentId?: string }): Promise<OrderSummaryData> => {
+    return http.get<OrderSummaryData>('/reports/orders/summary', { params });
+  },
+
+  getOrderByDepartment: (params?: { year?: number }): Promise<DepartmentOrderData[]> => {
+    return http.get<DepartmentOrderData[]>('/reports/orders/department', { params });
+  },
+
+  getBudgetOverview: (params?: { year?: number }): Promise<BudgetOverviewData> => {
+    return http.get<BudgetOverviewData>('/reports/budget/overview', { params });
+  },
+
+  getGiftUsage: (params?: { year?: number; category?: string }): Promise<GiftUsageData[]> => {
+    return http.get<GiftUsageData[]>('/reports/gifts/usage', { params });
+  },
+
+  exportOrders: (params?: {
+    format?: string;
+    year?: number;
     startDate?: string;
     endDate?: string;
     department?: string;
-  }): Promise<{
-    totalOrders: number;
-    totalAmount: number;
-    pendingOrders: number;
-    approvedOrders: number;
-    rejectedOrders: number;
-    deliveredOrders: number;
-    byMonth: { month: string; count: number; amount: number }[];
-    byDepartment: { department: string; count: number; amount: number }[];
-  }> => {
-    return http.get('/reports/orders', { params });
+  }): Promise<any> => {
+    return http.get('/reports/export/orders', { params });
   },
 
-  getBirthdayReport: (params?: {
-    year?: number;
+  getGiftDetails: (params?: {
     department?: string;
-  }): Promise<{
-    totalEmployees: number;
-    upcomingBirthdays: number;
-    byMonth: { month: number; count: number }[];
-    byDepartment: { department: string; count: number }[];
-  }> => {
-    return http.get('/reports/birthdays', { params });
-  },
-
-  getBudgetReport: (params?: { year?: number }): Promise<{
-    totalBudget: number;
-    usedBudget: number;
-    remainingBudget: number;
-    usageRate: number;
-    byDepartment: { department: string; total: number; used: number; remaining: number; usageRate: number }[];
-  }> => {
-    return http.get('/reports/budgets', { params });
-  },
-
-  exportOrderReport: (params?: {
     startDate?: string;
     endDate?: string;
-    department?: string;
-    format?: 'excel' | 'pdf';
-  }): Promise<Blob> => {
-    return http.get('/reports/orders/export', { params });
+  }): Promise<any[]> => {
+    return http.get<any[]>('/reports/gifts/details', { params });
   },
 
-  exportBirthdayReport: (params?: {
-    year?: number;
+  exportGiftDetails: (params?: {
     department?: string;
-    format?: 'excel' | 'pdf';
-  }): Promise<Blob> => {
-    return http.get('/reports/birthdays/export', { params });
+    startDate?: string;
+    endDate?: string;
+  }): Promise<any> => {
+    return http.get('/reports/export/gift-details', { params });
   },
 };

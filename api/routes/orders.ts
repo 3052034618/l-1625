@@ -5,6 +5,7 @@ import type {
   CreateOrderRequest,
   UpdateOrderStatusRequest,
   PaginatedResponse,
+  Gift,
 } from '../types/index.js'
 import { orders, gifts, employees, budgets } from '../data/mockData.js'
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js'
@@ -14,6 +15,7 @@ import {
   paginate,
   successResponse,
   errorResponse,
+  findAlternativeGifts,
 } from '../utils/helpers.js'
 import {
   sendOrderApprovalNotification,
@@ -33,6 +35,11 @@ router.get(
       const departmentId = req.query.departmentId as string
       const employeeId = req.query.employeeId as string
       const year = req.query.year as string
+      const keyword = req.query.keyword as string
+      const orderNo = req.query.orderNo as string
+      const employeeName = req.query.employeeName as string
+      const startDate = req.query.startDate as string
+      const endDate = req.query.endDate as string
 
       let filtered = [...orders]
 
@@ -50,6 +57,36 @@ router.get(
 
       if (year) {
         filtered = filtered.filter((o) => o.birthdayYear === parseInt(year))
+      }
+
+      if (keyword) {
+        const lowerKeyword = keyword.toLowerCase()
+        filtered = filtered.filter(
+          (o) =>
+            o.orderNo.toLowerCase().includes(lowerKeyword) ||
+            o.employeeName.toLowerCase().includes(lowerKeyword) ||
+            o.giftName.toLowerCase().includes(lowerKeyword),
+        )
+      }
+
+      if (orderNo) {
+        filtered = filtered.filter((o) => o.orderNo.toLowerCase().includes(orderNo.toLowerCase()))
+      }
+
+      if (employeeName) {
+        filtered = filtered.filter((o) =>
+          o.employeeName.toLowerCase().includes(employeeName.toLowerCase()),
+        )
+      }
+
+      if (startDate) {
+        filtered = filtered.filter((o) => new Date(o.createdAt) >= new Date(startDate))
+      }
+
+      if (endDate) {
+        const end = new Date(endDate)
+        end.setHours(23, 59, 59, 999)
+        filtered = filtered.filter((o) => new Date(o.createdAt) <= end)
       }
 
       if (req.user?.role === 'employee') {
@@ -122,7 +159,7 @@ router.get(
 router.post(
   '/',
   authMiddleware,
-  async (req: AuthRequest, res: Response<ApiResponse<Order | null>>): Promise<void> => {
+  async (req: AuthRequest, res: Response<ApiResponse<any>>): Promise<void> => {
     try {
       const data: CreateOrderRequest = req.body
 
@@ -154,17 +191,19 @@ router.post(
       }
 
       if (gift.stock < data.quantity) {
-        res.status(400).json(errorResponse('礼品库存不足', 400))
+        const alternatives = findAlternativeGifts(gifts, gift.id, gift.category, gift.price, 50)
+        res.status(400).json({
+          code: 400,
+          message: '库存不足',
+          data: { alternatives },
+        })
         return
       }
 
       const totalAmount = gift.price * data.quantity
 
       const budget = budgets.find((b) => b.departmentId === employee.departmentId && b.year === new Date().getFullYear())
-      if (budget && totalAmount > budget.remainingAmount) {
-        res.status(400).json(errorResponse('部门预算不足', 400))
-        return
-      }
+      const isOverBudget = budget && totalAmount > budget.remainingAmount
 
       const existingOrder = orders.find(
         (o) =>
@@ -180,6 +219,7 @@ router.post(
       }
 
       const now = new Date().toISOString()
+      const orderStatus: Order['status'] = isOverBudget ? 'pending_approval' : 'approved'
       const newOrder: Order = {
         id: generateId('order'),
         orderNo: generateOrderNo(),
@@ -193,7 +233,7 @@ router.post(
         giftPrice: gift.price,
         quantity: data.quantity,
         totalAmount,
-        status: 'pending',
+        status: orderStatus,
         birthdayYear: new Date().getFullYear(),
         applicantId: req.user?.employeeId || data.employeeId,
         deliveryAddress: data.deliveryAddress,
@@ -204,11 +244,18 @@ router.post(
       }
 
       orders.push(newOrder)
-      gift.stock -= data.quantity
 
-      await sendOrderApprovalNotification(newOrder, 'emp_018')
-
-      res.status(201).json(successResponse(newOrder, '创建订单成功'))
+      if (!isOverBudget) {
+        gift.stock -= data.quantity
+        if (budget) {
+          budget.usedAmount += totalAmount
+          budget.remainingAmount -= totalAmount
+        }
+        res.status(201).json(successResponse(newOrder, '创建订单成功，已自动审批通过'))
+      } else {
+        await sendOrderApprovalNotification(newOrder, 'emp_018')
+        res.status(201).json(successResponse(newOrder, '订单已提交，超出预算需主管审批'))
+      }
     } catch (error) {
       res.status(500).json(errorResponse('创建订单失败', 500))
     }
@@ -230,12 +277,12 @@ router.put(
         return
       }
 
-      if (!['pending', 'approved', 'rejected', 'delivered', 'cancelled'].includes(data.status)) {
+      if (!['pending', 'pending_approval', 'approved', 'rejected', 'delivered', 'cancelled'].includes(data.status)) {
         res.status(400).json(errorResponse('订单状态无效', 400))
         return
       }
 
-      if (order.status !== 'pending' && ['approved', 'rejected'].includes(data.status)) {
+      if (!['pending', 'pending_approval'].includes(order.status) && ['approved', 'rejected'].includes(data.status)) {
         res.status(400).json(errorResponse('订单已处理，无法重复审批', 400))
         return
       }
@@ -251,13 +298,26 @@ router.put(
       )
 
       if (data.status === 'approved') {
+        if (gift && gift.stock < order.quantity) {
+          res.status(400).json(errorResponse('礼品库存不足，无法审批通过', 400))
+          return
+        }
+        if (gift) {
+          gift.stock -= order.quantity
+        }
         if (budget) {
           budget.usedAmount += order.totalAmount
           budget.remainingAmount -= order.totalAmount
         }
-      } else if (data.status === 'rejected' || data.status === 'cancelled') {
-        if (gift) {
-          gift.stock += order.quantity
+      } else if (data.status === 'rejected') {
+        if (order.status === 'approved') {
+          if (gift) {
+            gift.stock += order.quantity
+          }
+          if (budget) {
+            budget.usedAmount -= order.totalAmount
+            budget.remainingAmount += order.totalAmount
+          }
         }
       }
 
@@ -341,6 +401,121 @@ router.delete(
       res.json(successResponse(null, '删除订单成功'))
     } catch (error) {
       res.status(500).json(errorResponse('删除订单失败', 500))
+    }
+  },
+)
+
+export interface OrderCheckResult {
+  canCreate: boolean
+  reason?: string
+  needApproval: boolean
+  stockSufficient: boolean
+  budgetSufficient: boolean
+  budgetExceeded?: boolean
+  totalAmount?: number
+  remainingBudget?: number
+}
+
+router.post(
+  '/check',
+  authMiddleware,
+  async (req: AuthRequest, res: Response<ApiResponse<OrderCheckResult>>): Promise<void> => {
+    try {
+      const data: CreateOrderRequest = req.body
+
+      if (!data.employeeId || !data.giftId || !data.quantity) {
+        res.status(400).json(errorResponse('请填写完整的订单信息', 400))
+        return
+      }
+
+      const employee = employees.find((e) => e.id === data.employeeId)
+      if (!employee) {
+        res.json(successResponse({
+          canCreate: false,
+          reason: '员工不存在',
+          needApproval: false,
+          stockSufficient: false,
+          budgetSufficient: false,
+        }, '检查完成'))
+        return
+      }
+
+      const gift = gifts.find((g) => g.id === data.giftId)
+      if (!gift) {
+        res.json(successResponse({
+          canCreate: false,
+          reason: '礼品不存在',
+          needApproval: false,
+          stockSufficient: false,
+          budgetSufficient: false,
+        }, '检查完成'))
+        return
+      }
+
+      if (!gift.isActive) {
+        res.json(successResponse({
+          canCreate: false,
+          reason: '该礼品已下架',
+          needApproval: false,
+          stockSufficient: false,
+          budgetSufficient: false,
+        }, '检查完成'))
+        return
+      }
+
+      if (data.quantity <= 0) {
+        res.json(successResponse({
+          canCreate: false,
+          reason: '数量必须大于0',
+          needApproval: false,
+          stockSufficient: gift.stock > 0,
+          budgetSufficient: false,
+        }, '检查完成'))
+        return
+      }
+
+      const stockSufficient = gift.stock >= data.quantity
+      const totalAmount = gift.price * data.quantity
+
+      const budget = budgets.find((b) => b.departmentId === employee.departmentId && b.year === new Date().getFullYear())
+      const budgetSufficient = budget ? totalAmount <= budget.remainingAmount : true
+      const budgetExceeded = budget ? totalAmount > budget.perPersonAmount : false
+      const needApproval = budgetExceeded || !budgetSufficient
+
+      const existingOrder = orders.find(
+        (o) =>
+          o.employeeId === data.employeeId &&
+          o.birthdayYear === new Date().getFullYear() &&
+          o.status !== 'rejected' &&
+          o.status !== 'cancelled',
+      )
+
+      if (existingOrder) {
+        res.json(successResponse({
+          canCreate: false,
+          reason: '本年度已申请过生日礼物',
+          needApproval: false,
+          stockSufficient,
+          budgetSufficient,
+          totalAmount,
+          remainingBudget: budget?.remainingAmount,
+        }, '检查完成'))
+        return
+      }
+
+      const canCreate = stockSufficient
+
+      res.json(successResponse({
+        canCreate,
+        needApproval,
+        stockSufficient,
+        budgetSufficient,
+        budgetExceeded,
+        totalAmount,
+        remainingBudget: budget?.remainingAmount,
+      }, '检查完成'))
+    } catch (error) {
+      res.status(500).json(errorResponse('订单检查失败', 500))
     }
   },
 )

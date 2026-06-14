@@ -7,6 +7,7 @@ export interface User {
   email: string;
   phone: string;
   role: UserRole;
+  employeeId: string;
   avatar?: string;
   department: string;
   position: string;
@@ -62,15 +63,18 @@ export interface EmployeeUpdateRequest {
   status?: 'active' | 'inactive';
 }
 
+export type GiftCategory = 'digital' | 'home' | 'food' | 'experience';
+
 export interface Gift {
   id: string;
   name: string;
   description: string;
-  category: string;
+  category: GiftCategory | string;
   price: number;
   stock: number;
   imageUrl: string;
-  status: 'available' | 'unavailable' | 'out_of_stock';
+  isActive: boolean;
+  status?: 'available' | 'unavailable' | 'out_of_stock';
   createdAt: string;
   updatedAt: string;
 }
@@ -94,31 +98,53 @@ export interface GiftUpdateRequest {
   status?: 'available' | 'unavailable' | 'out_of_stock';
 }
 
-export type OrderStatus = 'pending' | 'approved' | 'rejected' | 'delivered' | 'cancelled';
+export type OrderStatus = 'pending' | 'pending_approval' | 'approved' | 'rejected' | 'delivered' | 'cancelled';
 
 export interface Order {
   id: string;
+  orderNo?: string;
   employeeId: string;
   employeeName: string;
+  departmentId?: string;
+  departmentName?: string;
   giftId: string;
   giftName: string;
-  giftImageUrl: string;
+  giftImage?: string;
+  giftImageUrl?: string;
   giftPrice: number;
   quantity: number;
   totalAmount: number;
   status: OrderStatus;
-  remark?: string;
+  birthdayYear?: number;
+  applicantId?: string;
+  approverId?: string;
   approvedBy?: string;
   approvedAt?: string;
+  rejectedReason?: string;
   deliveredAt?: string;
+  remark?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface OrderCreateRequest {
+  employeeId: string;
   giftId: string;
   quantity: number;
+  deliveryAddress?: string;
+  contactPhone?: string;
   remark?: string;
+}
+
+export interface OrderCheckResult {
+  canCreate: boolean;
+  reason?: string;
+  needApproval: boolean;
+  stockSufficient: boolean;
+  budgetSufficient: boolean;
+  budgetExceeded?: boolean;
+  totalAmount?: number;
+  remainingBudget?: number;
 }
 
 export interface OrderUpdateRequest {

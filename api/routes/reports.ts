@@ -1,9 +1,12 @@
 import { Router, type Response } from 'express'
+import ExcelJS from 'exceljs'
 import type {
   ApiResponse,
   MonthlyReport,
   DepartmentReport,
   GiftUsageReport,
+  GiftDetailRecord,
+  PaginatedResponse,
 } from '../types/index.js'
 import { employees, orders, gifts, budgets, departments } from '../data/mockData.js'
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js'
@@ -11,6 +14,10 @@ import {
   successResponse,
   errorResponse,
   getMonthName,
+  getStatusName,
+  getCategoryName,
+  paginate,
+  formatDateTime,
 } from '../utils/helpers.js'
 
 const router = Router()
@@ -329,38 +336,381 @@ router.get(
   '/export/orders',
   authMiddleware,
   requireRole('admin', 'manager'),
-  async (req: AuthRequest, res: Response<ApiResponse>): Promise<void> => {
+  async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const year = parseInt(req.query.year as string) || new Date().getFullYear()
-      const format = req.query.format as string || 'excel'
 
       const yearOrders = orders.filter((o) => o.birthdayYear === year)
 
-      const exportData = yearOrders.map((o) => ({
-        订单编号: o.orderNo,
-        员工姓名: o.employeeName,
-        部门: o.departmentName,
-        礼品名称: o.giftName,
-        单价: o.giftPrice,
-        数量: o.quantity,
-        总金额: o.totalAmount,
-        状态: o.status === 'pending' ? '待审批' :
-              o.status === 'approved' ? '已通过' :
-              o.status === 'rejected' ? '已拒绝' :
-              o.status === 'delivered' ? '已送达' : '已取消',
-        申请时间: o.createdAt,
-        审批时间: o.approvedAt || '-',
-        备注: o.remark || '-',
-      }))
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('订单列表')
 
-      res.json(successResponse({
-        format,
-        year,
-        totalCount: exportData.length,
-        data: exportData,
-      }, '导出订单数据成功'))
+      worksheet.columns = [
+        { header: '订单编号', key: 'orderNo', width: 20 },
+        { header: '员工姓名', key: 'employeeName', width: 12 },
+        { header: '部门', key: 'departmentName', width: 12 },
+        { header: '礼品名称', key: 'giftName', width: 25 },
+        { header: '单价', key: 'giftPrice', width: 10 },
+        { header: '数量', key: 'quantity', width: 8 },
+        { header: '总金额', key: 'totalAmount', width: 12 },
+        { header: '状态', key: 'status', width: 12 },
+        { header: '申请时间', key: 'createdAt', width: 22 },
+        { header: '审批时间', key: 'approvedAt', width: 22 },
+        { header: '备注', key: 'remark', width: 20 },
+      ]
+
+      worksheet.getRow(1).font = { bold: true }
+      worksheet.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      yearOrders.forEach((o) => {
+        worksheet.addRow({
+          orderNo: o.orderNo,
+          employeeName: o.employeeName,
+          departmentName: o.departmentName,
+          giftName: o.giftName,
+          giftPrice: o.giftPrice,
+          quantity: o.quantity,
+          totalAmount: o.totalAmount,
+          status: getStatusName(o.status),
+          createdAt: formatDateTime(o.createdAt),
+          approvedAt: o.approvedAt ? formatDateTime(o.approvedAt) : '-',
+          remark: o.remark || '-',
+        })
+      })
+
+      const filename = `orders_${year}_${new Date().getTime()}.xlsx`
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${filename}"`,
+      )
+
+      await workbook.xlsx.write(res)
+      res.end()
     } catch (error) {
       res.status(500).json(errorResponse('导出订单数据失败', 500))
+    }
+  },
+)
+
+router.get(
+  '/gift-details',
+  authMiddleware,
+  requireRole('admin', 'manager'),
+  async (req: AuthRequest, res: Response<ApiResponse<PaginatedResponse<GiftDetailRecord>>>): Promise<void> => {
+    try {
+      const page = parseInt(req.query.page as string) || 1
+      const pageSize = parseInt(req.query.pageSize as string) || 10
+      const departmentId = req.query.departmentId as string
+      const startDate = req.query.startDate as string
+      const endDate = req.query.endDate as string
+
+      let filtered = orders.map((order) => {
+        const gift = gifts.find((g) => g.id === order.giftId)
+        return {
+          id: order.id,
+          orderNo: order.orderNo,
+          employeeId: order.employeeId,
+          employeeName: order.employeeName,
+          departmentId: order.departmentId,
+          departmentName: order.departmentName,
+          giftId: order.giftId,
+          giftName: order.giftName,
+          giftCategory: gift?.category || '',
+          giftPrice: order.giftPrice,
+          quantity: order.quantity,
+          totalAmount: order.totalAmount,
+          status: order.status,
+          createdAt: order.createdAt,
+          approvedAt: order.approvedAt,
+        } as GiftDetailRecord
+      })
+
+      if (departmentId) {
+        filtered = filtered.filter((r) => r.departmentId === departmentId)
+      }
+
+      if (startDate) {
+        const start = new Date(startDate).getTime()
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() >= start)
+      }
+
+      if (endDate) {
+        const end = new Date(endDate).getTime() + 24 * 60 * 60 * 1000
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() < end)
+      }
+
+      filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+      const result = paginate(filtered, page, pageSize)
+
+      res.json(successResponse(result, '获取礼品领取明细成功'))
+    } catch (error) {
+      res.status(500).json(errorResponse('获取礼品领取明细失败', 500))
+    }
+  },
+)
+
+router.get(
+  '/gifts/details',
+  authMiddleware,
+  requireRole('admin', 'manager'),
+  async (req: AuthRequest, res: Response<ApiResponse<PaginatedResponse<GiftDetailRecord>>>): Promise<void> => {
+    try {
+      const page = parseInt(req.query.page as string) || 1
+      const pageSize = parseInt(req.query.pageSize as string) || 10
+      const departmentId = req.query.department as string || req.query.departmentId as string
+      const startDate = req.query.startDate as string
+      const endDate = req.query.endDate as string
+
+      let filtered = orders.map((order) => {
+        const gift = gifts.find((g) => g.id === order.giftId)
+        return {
+          id: order.id,
+          orderNo: order.orderNo,
+          employeeId: order.employeeId,
+          employeeName: order.employeeName,
+          departmentId: order.departmentId,
+          departmentName: order.departmentName,
+          giftId: order.giftId,
+          giftName: order.giftName,
+          giftCategory: gift?.category || '',
+          giftPrice: order.giftPrice,
+          quantity: order.quantity,
+          totalAmount: order.totalAmount,
+          status: order.status,
+          createdAt: order.createdAt,
+          approvedAt: order.approvedAt,
+        } as GiftDetailRecord
+      })
+
+      if (departmentId) {
+        filtered = filtered.filter((r) => r.departmentId === departmentId)
+      }
+
+      if (startDate) {
+        const start = new Date(startDate).getTime()
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() >= start)
+      }
+
+      if (endDate) {
+        const end = new Date(endDate).getTime() + 24 * 60 * 60 * 1000
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() < end)
+      }
+
+      filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+      const result = paginate(filtered, page, pageSize)
+
+      res.json(successResponse(result, '获取礼品领取明细成功'))
+    } catch (error) {
+      res.status(500).json(errorResponse('获取礼品领取明细失败', 500))
+    }
+  },
+)
+
+router.get(
+  '/export/gift-details',
+  authMiddleware,
+  requireRole('admin', 'manager'),
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const departmentId = req.query.department as string || req.query.departmentId as string
+      const startDate = req.query.startDate as string
+      const endDate = req.query.endDate as string
+
+      let filtered = orders.map((order) => {
+        const gift = gifts.find((g) => g.id === order.giftId)
+        return {
+          id: order.id,
+          orderNo: order.orderNo,
+          employeeId: order.employeeId,
+          employeeName: order.employeeName,
+          departmentId: order.departmentId,
+          departmentName: order.departmentName,
+          giftId: order.giftId,
+          giftName: order.giftName,
+          giftCategory: gift?.category || '',
+          giftPrice: order.giftPrice,
+          quantity: order.quantity,
+          totalAmount: order.totalAmount,
+          status: order.status,
+          createdAt: order.createdAt,
+          approvedAt: order.approvedAt,
+        } as GiftDetailRecord
+      })
+
+      if (departmentId) {
+        filtered = filtered.filter((r) => r.departmentId === departmentId)
+      }
+
+      if (startDate) {
+        const start = new Date(startDate).getTime()
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() >= start)
+      }
+
+      if (endDate) {
+        const end = new Date(endDate).getTime() + 24 * 60 * 60 * 1000
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() < end)
+      }
+
+      filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('礼品领取明细')
+
+      worksheet.columns = [
+        { header: '订单编号', key: 'orderNo', width: 20 },
+        { header: '员工姓名', key: 'employeeName', width: 12 },
+        { header: '部门', key: 'departmentName', width: 12 },
+        { header: '礼品名称', key: 'giftName', width: 25 },
+        { header: '礼品分类', key: 'giftCategory', width: 12 },
+        { header: '单价', key: 'giftPrice', width: 10 },
+        { header: '数量', key: 'quantity', width: 8 },
+        { header: '总金额', key: 'totalAmount', width: 12 },
+        { header: '状态', key: 'status', width: 12 },
+        { header: '领取时间', key: 'createdAt', width: 22 },
+        { header: '审批时间', key: 'approvedAt', width: 22 },
+      ]
+
+      worksheet.getRow(1).font = { bold: true }
+      worksheet.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      filtered.forEach((r) => {
+        worksheet.addRow({
+          orderNo: r.orderNo,
+          employeeName: r.employeeName,
+          departmentName: r.departmentName,
+          giftName: r.giftName,
+          giftCategory: getCategoryName(r.giftCategory),
+          giftPrice: r.giftPrice,
+          quantity: r.quantity,
+          totalAmount: r.totalAmount,
+          status: getStatusName(r.status),
+          createdAt: formatDateTime(r.createdAt),
+          approvedAt: r.approvedAt ? formatDateTime(r.approvedAt) : '-',
+        })
+      })
+
+      const filename = `gift_details_${new Date().getTime()}.xlsx`
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${filename}"`,
+      )
+
+      await workbook.xlsx.write(res)
+      res.end()
+    } catch (error) {
+      res.status(500).json(errorResponse('导出礼品领取明细失败', 500))
+    }
+  },
+)
+
+router.post(
+  '/gift-details/export',
+  authMiddleware,
+  requireRole('admin', 'manager'),
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const { departmentId, startDate, endDate } = req.body
+
+      let filtered = orders.map((order) => {
+        const gift = gifts.find((g) => g.id === order.giftId)
+        return {
+          id: order.id,
+          orderNo: order.orderNo,
+          employeeId: order.employeeId,
+          employeeName: order.employeeName,
+          departmentId: order.departmentId,
+          departmentName: order.departmentName,
+          giftId: order.giftId,
+          giftName: order.giftName,
+          giftCategory: gift?.category || '',
+          giftPrice: order.giftPrice,
+          quantity: order.quantity,
+          totalAmount: order.totalAmount,
+          status: order.status,
+          createdAt: order.createdAt,
+          approvedAt: order.approvedAt,
+        } as GiftDetailRecord
+      })
+
+      if (departmentId) {
+        filtered = filtered.filter((r) => r.departmentId === departmentId)
+      }
+
+      if (startDate) {
+        const start = new Date(startDate).getTime()
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() >= start)
+      }
+
+      if (endDate) {
+        const end = new Date(endDate).getTime() + 24 * 60 * 60 * 1000
+        filtered = filtered.filter((r) => new Date(r.createdAt).getTime() < end)
+      }
+
+      filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+      const workbook = new ExcelJS.Workbook()
+      const worksheet = workbook.addWorksheet('礼品领取明细')
+
+      worksheet.columns = [
+        { header: '订单编号', key: 'orderNo', width: 20 },
+        { header: '员工姓名', key: 'employeeName', width: 12 },
+        { header: '部门', key: 'departmentName', width: 12 },
+        { header: '礼品名称', key: 'giftName', width: 25 },
+        { header: '礼品分类', key: 'giftCategory', width: 12 },
+        { header: '单价', key: 'giftPrice', width: 10 },
+        { header: '数量', key: 'quantity', width: 8 },
+        { header: '总金额', key: 'totalAmount', width: 12 },
+        { header: '状态', key: 'status', width: 12 },
+        { header: '领取时间', key: 'createdAt', width: 22 },
+        { header: '审批时间', key: 'approvedAt', width: 22 },
+      ]
+
+      worksheet.getRow(1).font = { bold: true }
+      worksheet.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' }
+
+      filtered.forEach((r) => {
+        worksheet.addRow({
+          orderNo: r.orderNo,
+          employeeName: r.employeeName,
+          departmentName: r.departmentName,
+          giftName: r.giftName,
+          giftCategory: getCategoryName(r.giftCategory),
+          giftPrice: r.giftPrice,
+          quantity: r.quantity,
+          totalAmount: r.totalAmount,
+          status: getStatusName(r.status),
+          createdAt: formatDateTime(r.createdAt),
+          approvedAt: r.approvedAt ? formatDateTime(r.approvedAt) : '-',
+        })
+      })
+
+      const filename = `gift_details_${new Date().getTime()}.xlsx`
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${filename}"`,
+      )
+
+      await workbook.xlsx.write(res)
+      res.end()
+    } catch (error) {
+      res.status(500).json(errorResponse('导出礼品领取明细失败', 500))
     }
   },
 )

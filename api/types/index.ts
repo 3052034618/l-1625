@@ -55,7 +55,25 @@ export interface Gift {
   updatedAt: string
 }
 
-export type OrderStatus = 'pending' | 'approved' | 'rejected' | 'delivered' | 'cancelled'
+export type OrderStatus = 'pending' | 'pending_approval' | 'approved' | 'rejected' | 'delivered' | 'cancelled'
+
+export interface GiftDetailRecord {
+  id: string
+  orderNo: string
+  employeeId: string
+  employeeName: string
+  departmentId: string
+  departmentName: string
+  giftId: string
+  giftName: string
+  giftCategory: string
+  giftPrice: number
+  quantity: number
+  totalAmount: number
+  status: OrderStatus
+  createdAt: string
+  approvedAt?: string
+}
 
 export interface Order {
   id: string

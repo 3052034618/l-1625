@@ -37,8 +37,12 @@ export const employeeApi = {
     return http.get<BirthdayRecord[]>('/employees/birthdays', { params });
   },
 
+  getMonthBirthdays: (month?: number): Promise<BirthdayRecord[]> => {
+    return http.get<BirthdayRecord[]>('/employees/birthdays/month', { params: { month } });
+  },
+
   getUpcomingBirthdays: (days: number = 30): Promise<BirthdayRecord[]> => {
-    return http.get<BirthdayRecord[]>('/employees/birthdays/upcoming', { params: { days } });
+    return http.get<BirthdayRecord[]>('/employees/birthday/upcoming', { params: { days } });
   },
 
   importEmployees: (file: File): Promise<{ success: number; failed: number; total: number }> => {

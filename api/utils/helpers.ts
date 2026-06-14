@@ -159,12 +159,30 @@ export function getCategoryName(category: string): string {
 export function getStatusName(status: string): string {
   const statusMap: Record<string, string> = {
     pending: '待审批',
+    pending_approval: '待主管审批',
     approved: '已通过',
     rejected: '已拒绝',
     delivered: '已送达',
     cancelled: '已取消',
   }
   return statusMap[status] || status
+}
+
+export function findAlternativeGifts<T extends { id: string; category: string; price: number; stock: number; isActive: boolean }>(
+  gifts: T[],
+  giftId: string,
+  category: string,
+  price: number,
+  priceRange: number = 50,
+): T[] {
+  return gifts.filter(
+    (g) =>
+      g.id !== giftId &&
+      g.category === category &&
+      g.isActive &&
+      g.stock > 0 &&
+      Math.abs(g.price - price) <= priceRange,
+  ).sort((a, b) => Math.abs(a.price - price) - Math.abs(b.price - price))
 }
 
 export function getRoleName(role: string): string {
